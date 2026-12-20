@@ -1,5 +1,5 @@
-const VERSI = 'pantaukerja-v3';
-const CANGKANG = ['./', 'index.html', 'config.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const VERSI = 'pantaukerja-v4-perbaikan';
+const CANGKANG = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', function (event) {
   event.waitUntil(

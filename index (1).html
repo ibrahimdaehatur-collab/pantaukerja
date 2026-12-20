@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>Sedang dalam perbaikan</title>
+<meta name="claude:search" content="Halaman pengumuman perbaikan situs. Pengunjung membaca bahwa aplikasi sedang disiapkan ulang dan dapat memainkan permainan lompat sederhana: ketuk atau tekan Spasi untuk melompati rintangan. Tampilan bersih, mengikuti mode terang atau gelap. Mirip permainan dinosaurus pada peramban saat offline.">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    --bg: #f6f7fb; --fg: #12141d; --muted: #565c70; --card: #ffffff;
+    --line: #d5d9e6; --accent: #4f46e5; --ground: #8f96ad; --obs: #d1103f;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #05060f; --fg: #eef0f8; --muted: #a8aec2; --card: #0e1020;
+      --line: #262a45; --accent: #9aa4ff; --ground: #566089; --obs: #ff7b93;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #05060f; --fg: #eef0f8; --muted: #a8aec2; --card: #0e1020;
+    --line: #262a45; --accent: #9aa4ff; --ground: #566089; --obs: #ff7b93;
+  }
+  *, *::before, *::after { box-sizing: inherit; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  main { width: 100%; max-width: 640px; }
+  h1 { font-size: clamp(1.5rem, 5vw, 2rem); margin: 0 0 8px; line-height: 1.2; }
+  p { margin: 0 0 16px; color: var(--muted); line-height: 1.55; }
+  .kartu {
+    background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px;
+  }
+  canvas { display: block; width: 100%; height: auto; touch-action: manipulation; border-radius: 10px; cursor: pointer; }
+  .baris { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 12px; flex-wrap: wrap; }
+  button {
+    font: inherit; font-weight: 600; color: #fff; background: #4f46e5; border: 0;
+    border-radius: 10px; padding: 12px 20px; min-height: 44px; cursor: pointer;
+  }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .info { font-size: .875rem; color: var(--muted); margin: 0; }
+  footer { margin-top: 16px; font-size: .875rem; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sedang dalam perbaikan</h1>
+  <p>Kami sedang menyiapkan versi baru. Aplikasi belum dapat dipakai untuk sementara waktu. Sambil menunggu, silakan bermain.</p>
+  <div class="kartu">
+    <canvas id="game" role="img" aria-label="Permainan lompat. Ketuk layar atau tekan Spasi untuk melompati rintangan."></canvas>
+    <div class="baris">
+      <button type="button" id="mulai">Mulai main</button>
+      <p class="info" id="info">Ketuk layar atau tekan Spasi untuk melompat.</p>
+    </div>
+    <p class="info" id="status" role="status" aria-live="polite" style="margin-top:8px"></p>
+  </div>
+  <footer>Terima kasih atas kesabarannya.</footer>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var cv = document.getElementById('game');
+  var ctx = cv.getContext('2d');
+  var btn = document.getElementById('mulai');
+  var statusEl = document.getElementById('status');
+
+  var W = 600, H = 200, GROUND = 164, PX = 50, PS = 28;
+  var GRAV = 1700, LONCAT = 560;
+  var dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = W * dpr;
+  cv.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  var warna = {};
+  function bacaWarna() {
+    var s = getComputedStyle(document.documentElement);
+    ['--fg', '--ground', '--obs', '--accent', '--card', '--muted'].forEach(function (k) {
+      warna[k] = s.getPropertyValue(k).trim() || '#888';
+    });
+  }
+  bacaWarna();
+  if (window.matchMedia) {
+    var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    var ganti = function () { bacaWarna(); gambar(); };
+    if (mq.addEventListener) mq.addEventListener('change', ganti);
+    else if (mq.addListener) mq.addListener(ganti);
+  }
+
+  var keadaan = 'diam';           // diam, jalan, selesai
+  var py = GROUND - PS, vy = 0;
+  var rintangan = [], kecepatan = 260, skor = 0, tunggu = 1, terbaik = 0;
+  var terakhir = 0, raf = 0;
+
+  try { terbaik = parseInt(localStorage.getItem('pk_terbaik') || '0', 10) || 0; } catch (e) { terbaik = 0; }
+
+  function mulai() {
+    py = GROUND - PS; vy = 0; rintangan = []; kecepatan = 260; skor = 0; tunggu = 1;
+    keadaan = 'jalan'; terakhir = 0;
+    statusEl.textContent = '';
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(putar);
+  }
+
+  function lompat() {
+    if (py >= GROUND - PS - 0.5) vy = -LONCAT;
+  }
+
+  function aksi() {
+    if (keadaan === 'jalan') lompat(); else mulai();
+  }
+
+  function selesai() {
+    keadaan = 'selesai';
+    var s = Math.floor(skor);
+    if (s > terbaik) {
+      terbaik = s;
+      try { localStorage.setItem('pk_terbaik', String(terbaik)); } catch (e) {}
+    }
+    statusEl.textContent = 'Permainan selesai. Skor ' + s + '. Terbaik ' + terbaik + '.';
+    btn.textContent = 'Main lagi';
+    gambar();
+  }
+
+  function langkah(dt) {
+    vy += GRAV * dt;
+    py += vy * dt;
+    if (py >= GROUND - PS) { py = GROUND - PS; vy = 0; }
+
+    skor += kecepatan * dt / 20;
+    kecepatan = Math.min(520, 260 + skor * 0.8);
+
+    tunggu -= dt;
+    if (tunggu <= 0) {
+      rintangan.push({ x: W + 10, w: 18 + Math.random() * 14, h: 24 + Math.random() * 20 });
+      tunggu = (260 + Math.random() * 260) / kecepatan;
+    }
+    for (var i = rintangan.length - 1; i >= 0; i--) {
+      var o = rintangan[i];
+      o.x -= kecepatan * dt;
+      if (o.x + o.w < 0) { rintangan.splice(i, 1); continue; }
+      var tabrak = PX + PS - 4 > o.x && PX + 4 < o.x + o.w && py + PS - 2 > GROUND - o.h;
+      if (tabrak) { selesai(); return; }
+    }
+  }
+
+  function putar(t) {
+    if (keadaan !== 'jalan') return;
+    if (document.hidden) return;
+    if (!terakhir) terakhir = t;
+    var dt = Math.min(0.05, (t - terakhir) / 1000);
+    terakhir = t;
+    langkah(dt);
+    if (keadaan !== 'jalan') return;
+    gambar();
+    raf = requestAnimationFrame(putar);
+  }
+
+  function teks(isi, x, y, rata) {
+    ctx.fillStyle = warna['--muted'];
+    ctx.font = '14px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+    ctx.textAlign = rata || 'left';
+    ctx.fillText(isi, x, y);
+  }
+
+  function gambar() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = warna['--card'];
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = warna['--ground'];
+    ctx.fillRect(0, GROUND, W, 2);
+
+    ctx.fillStyle = warna['--accent'];
+    ctx.fillRect(PX, py, PS, PS);
+    ctx.fillStyle = warna['--card'];
+    ctx.fillRect(PX + 17, py + 7, 5, 5);
+
+    ctx.fillStyle = warna['--obs'];
+    rintangan.forEach(function (o) { ctx.fillRect(o.x, GROUND - o.h, o.w, o.h); });
+
+    teks('Skor ' + Math.floor(skor) + '   Terbaik ' + terbaik, W - 12, 24, 'right');
+    if (keadaan === 'diam') teks('Ketuk atau tekan Spasi untuk mulai', W / 2, 88, 'center');
+    if (keadaan === 'selesai') teks('Selesai. Ketuk untuk main lagi', W / 2, 88, 'center');
+  }
+
+  cv.addEventListener('pointerdown', function (e) { e.preventDefault(); aksi(); });
+  btn.addEventListener('click', function () { btn.textContent = 'Main lagi'; mulai(); btn.blur(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.code !== 'Space' && e.code !== 'ArrowUp') return;
+    var a = document.activeElement;
+    if (a && a.tagName === 'BUTTON') return;
+    e.preventDefault();
+    aksi();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && keadaan === 'jalan') {
+      terakhir = 0;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(putar);
+    }
+  });
+
+  gambar();
+})();
+</script>
+</body>
+</html>
