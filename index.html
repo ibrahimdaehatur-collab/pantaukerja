@@ -122,7 +122,7 @@ var $ = function (id) { return document.getElementById(id); };
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 var BLN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 var S = { buka: {}, fokus: '', token: '', data: null, tab: '', detail: '', semua: false, cari: '', riwayat: {}, waktu: '', gagal: false, demoEmail: '', sibuk: 0, pasang: null, baru: null, muatUlang: false };
-var VERSI_APP = 'Rilis 5.1';
+var VERSI_APP = 'Rilis 5.2';
 
 /* ---------- util ---------- */
 function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -880,7 +880,7 @@ function langkah(g) {
 var BLN_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 function tglEn(t) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t || ''); return m ? (+m[3]) + ' ' + BLN_EN[+m[2] - 1] + ' ' + m[1] : (t || '-'); }
 function daftarPesan(g) {
-  var ref = g.opr ? 'OPR ' + g.opr : g.kode, tg = tglEn(g.tgl), tgId = fmtTgl(g.tgl);
+  var ref = g.opr ? (/^opr/i.test(g.opr) ? g.opr : 'OPR ' + g.opr) : g.kode, tg = tglEn(g.tgl), tgId = fmtTgl(g.tgl);
   var L = [];
   if (g.layanan.indexOf('Hotel') > -1) {
     L.push({ j: 'Hotel: minta konfirmasi (Inggris)', t: 'Dear Hotel Reservation Team,\n\nCould you please confirm the reservation for group ' + ref + ' (' + g.travel + '), ' + g.pax + ' pax, arriving ' + tg + '?\n\nPlease send the confirmation number and approval status at your earliest convenience.\n\nThank you.' });
