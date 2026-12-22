@@ -83,7 +83,7 @@ nav .lencana{position:absolute;top:2px;right:2px;margin:0;padding:0 5px;min-widt
 .hit{min-height:64px;border:1px solid var(--line);background:var(--card);border-radius:14px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:8px 14px;color:var(--muted)}
 .hit .angka{font-size:1.6rem;font-weight:700;color:var(--muted);line-height:1.1}.hit.ada .angka{color:var(--bad)}.hit.pilih{border:2px solid var(--acc);color:var(--text,inherit)}
 .menu-b{width:100%;min-height:56px;display:flex;justify-content:space-between;align-items:center;background:none;border:0;border-top:1px solid var(--line);font-size:1rem;font-weight:600;padding:0;color:inherit;text-align:left}.menu-b:first-of-type{border-top:0}
-.aksi2.lain{margin-top:8px}.bantu{padding-left:18px;margin:0}.bantu li{margin:6px 0;font-size:.92rem}
+.pesan-b{background:var(--infobg);border-radius:12px;padding:10px 12px;margin:8px 0;font-size:.9rem;white-space:pre-wrap;word-break:break-word}.pesan-j{font-weight:600;margin-top:12px}.aksi2.lain{margin-top:8px}.bantu{padding-left:18px;margin:0}.bantu li{margin:6px 0;font-size:.92rem}
 
 [hidden]{display:none!important}
 #luring{background:var(--warnbg);color:var(--warn);padding:8px 16px;font-size:.88rem;text-align:center;border-bottom:1px solid var(--line)}
@@ -122,7 +122,7 @@ var $ = function (id) { return document.getElementById(id); };
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 var BLN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 var S = { buka: {}, fokus: '', token: '', data: null, tab: '', detail: '', semua: false, cari: '', riwayat: {}, waktu: '', gagal: false, demoEmail: '', sibuk: 0, pasang: null, baru: null, muatUlang: false };
-var VERSI_APP = 'Rilis 5.0';
+var VERSI_APP = 'Rilis 5.1';
 
 /* ---------- util ---------- */
 function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -155,7 +155,7 @@ function keb(l) { return D().kebijakan.filter(function (k) { return k.layanan ==
 
 /* ---------- jaringan ---------- */
 function kirim(fn, args) {
-  var tokenP = DEMO ? Promise.resolve(window.__demoToken(S.demoEmail)) : Promise.resolve(S.token);
+  var tokenP = DEMO ? Promise.resolve(window.__demoToken(S.demoEmail)) : ((S.token && sisaSesi() < 120) ? segarkan().then(function () { return S.token; }) : Promise.resolve(S.token));
   return tokenP.then(function (token) {
     if (DEMO) return window.__demoPost({ fn: fn, args: args, token: token });
     var ctl = ('AbortController' in window) ? new AbortController() : null;
@@ -166,13 +166,18 @@ function kirim(fn, args) {
       .catch(function (e) { clearTimeout(t); throw e; });
   });
 }
-function panggil(fn, args) {
+function panggil(fn, args, ulang) {
   S.sibuk++; tampilBar();
   return kirim(fn, args).then(function (j) {
     S.sibuk--; tampilBar();
     if (j && j.ok) { if (j.data && j.data.grup) { S.data = j.data; S.gagal = false; S.waktu = jam(); } return j.data; }
     var x = new Error((j && j.error) || 'Gagal memproses permintaan.'); x.kode = (j && j.kode) || '';
-    if (x.kode === 'AUTH' && !DEMO) { S.token = ''; sSet('pk_token', ''); S.data = null; S.buka = {}; S.fokus = ''; S.detail = ''; tampilLogin(x.message); }
+    if (x.kode === 'AUTH' && !DEMO) {
+      var keluarAuth = function () { S.token = ''; sSet('pk_token', ''); S.data = null; S.buka = {}; S.fokus = ''; S.detail = ''; tampilLogin(x.message); throw x; };
+      // AUTH ditolak server SEBELUM menulis apa pun, jadi mengulang satu kali aman (tidak membuat data ganda).
+      if (ulang) return keluarAuth();
+      return segarkan().then(function (ok) { return ok ? panggil(fn, args, true) : keluarAuth(); });
+    }
     throw x;
   }, function (e) {
     S.sibuk--; tampilBar();
@@ -198,6 +203,7 @@ function inline(fn, args, okMsg) {
 function muat() {
   return panggil('apiMuat', []).then(function (d) { render(); return d; }, function (e) {
     S.gagal = true; renderSub();
+    if (e && e.kode === 'AUTH' && !DEMO) throw e;   // halaman masuk sudah tampil, jangan ditimpa pesan galat
     if (!S.data) { $('main').innerHTML = '<div class="kosong">' + esc(pesan(e)) + '<br><br><button class="btn" data-act="segar">Coba lagi</button></div>'; }
     throw e;
   }).catch(function () {});
@@ -205,6 +211,38 @@ function muat() {
 
 /* ---------- login ---------- */
 function tokenExp(t) { try { var b = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'); while (b.length % 4) b += '='; return JSON.parse(atob(b)).exp || 0; } catch (e) { return 0; } }
+/* Pembaruan login diam-diam (upaya terbaik): Google bisa menerbitkan token baru tanpa klik bila akun masih masuk
+   dan sudah pernah memberi izin. Bila gagal (diblokir browser, tidak masuk Google), pengguna diminta masuk seperti biasa. */
+var _segar = null;
+function muatGIS() {
+  return new Promise(function (res, rej) {
+    if (window.google && google.accounts && google.accounts.id) return res();
+    var s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+    s.onload = function () { res(); }; s.onerror = function () { rej(new Error('gis')); };
+    document.head.appendChild(s);
+  });
+}
+function segarkan() {
+  if (DEMO || !CFG.CLIENT_ID) return Promise.resolve(true);
+  if (_segar) return _segar;
+  _segar = muatGIS().then(function () {
+    return new Promise(function (res) {
+      var selesai = false, t = setTimeout(function () { if (!selesai) { selesai = true; res(false); } }, 8000);
+      google.accounts.id.initialize({ client_id: CFG.CLIENT_ID, auto_select: true, cancel_on_tap_outside: false, callback: function (r) {
+        if (r && r.credential) { S.token = r.credential; sSet('pk_token', S.token); }
+        if (!selesai) { selesai = true; clearTimeout(t); res(!!(r && r.credential)); }
+      } });
+      try {
+        google.accounts.id.prompt(function (n) {
+          if (!selesai && n && typeof n.isNotDisplayed === 'function' && n.isNotDisplayed()) { selesai = true; clearTimeout(t); res(false); }
+        });
+      } catch (e) { if (!selesai) { selesai = true; clearTimeout(t); res(false); } }
+    });
+  }, function () { return false; }).then(function (v) { _segar = null; return v; });
+  return _segar;
+}
+function sisaSesi() { return S.token ? tokenExp(S.token) - Date.now() / 1000 : 0; }
+
 function tampilLogin(pesanErr) {
   $('top').hidden = true; $('nav').hidden = true;
   $('main').innerHTML = '<div class="login"><h1>PantauKerja Tim</h1><p class="muted">Masuk dengan akun Google yang didaftarkan pemilik.</p><p class="kecil muted">Belum bisa masuk? Minta pemilik mendaftarkan email Google Anda, lalu coba lagi.</p><div id="gbtn" style="display:flex;justify-content:center;min-height:44px"></div><p class="err" role="alert">' + esc(pesanErr || '') + '</p></div>';
@@ -818,7 +856,7 @@ var TEKS_BANTUAN = [
   'Daftar di "Hari ini" dihitung saat halaman dibuka. Bukan pengingat otomatis ke HP atau email.',
   'Tanpa internet, aplikasi tetap terbuka tetapi data tidak ditampilkan dan tidak ada yang bisa disimpan. Tidak ada data pribadi yang disimpan di HP.',
   'Pasang di HP: Android/Chrome lewat Lainnya, "Pasang di layar utama". iPhone/Safari: tombol Bagikan, lalu "Tambah ke Layar Utama".',
-  'Masuk Google berlaku sekitar 1 jam. Setelah itu Anda diminta masuk lagi. Simpan isian yang panjang sebelum jeda lama.'
+  'Masuk Google berlaku sekitar 1 jam. Aplikasi mencoba memperbaruinya sendiri. Bila gagal (misalnya akun Google sedang tidak masuk di browser), Anda diminta masuk lagi. Simpan isian yang panjang sebelum jeda lama.'
 ];
 function bantuanIsi() { return '<ul class="bantu">' + TEKS_BANTUAN.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>'; }
 
@@ -838,6 +876,39 @@ function langkah(g) {
   return { teks: p[0], act: 'bagian', k: g.id + '|' + sec, btn: 'Buka' };
 }
 
+/* ---------- Pesan siap kirim (Indonesia dan Inggris). Draf saya: periksa dulu sebelum dipakai. Bahasa Arab sengaja tidak ada. ---------- */
+var BLN_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function tglEn(t) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t || ''); return m ? (+m[3]) + ' ' + BLN_EN[+m[2] - 1] + ' ' + m[1] : (t || '-'); }
+function daftarPesan(g) {
+  var ref = g.opr ? 'OPR ' + g.opr : g.kode, tg = tglEn(g.tgl), tgId = fmtTgl(g.tgl);
+  var L = [];
+  if (g.layanan.indexOf('Hotel') > -1) {
+    L.push({ j: 'Hotel: minta konfirmasi (Inggris)', t: 'Dear Hotel Reservation Team,\n\nCould you please confirm the reservation for group ' + ref + ' (' + g.travel + '), ' + g.pax + ' pax, arriving ' + tg + '?\n\nPlease send the confirmation number and approval status at your earliest convenience.\n\nThank you.' });
+    L.push({ j: 'Hotel: minta konfirmasi (Indonesia, untuk travel)', t: 'Assalamualaikum. Kami sedang memproses hotel untuk grup ' + g.travel + ' (' + g.kode + '), ' + g.pax + ' pax, berangkat ' + tgId + '. Kami masih menunggu konfirmasi dari hotel. Kabar berikutnya segera kami sampaikan.' });
+  }
+  if (g.layanan.indexOf('Visa') > -1) {
+    L.push({ j: 'Visa: tanya status (Inggris)', t: 'Dear Visa Team,\n\nMay we check the status of the visa group for ' + ref + ' (' + g.travel + '), ' + g.pax + ' pax, departing ' + tg + '?\n\nPlease let us know if any document is missing or incorrect.\n\nThank you.' });
+    L.push({ j: 'Visa: minta travel lengkapi data (Indonesia)', t: 'Assalamualaikum. Untuk grup ' + g.travel + ' (' + g.kode + '), berangkat ' + tgId + ', mohon dipastikan data jemaah (' + g.pax + ' orang) sudah lengkap dan nama di paspor sama dengan manifest. Mohon dikirim secepatnya agar visa bisa diproses tepat waktu.' });
+  }
+  if (g.layanan.indexOf('Transport') > -1) {
+    L.push({ j: 'Transport: minta konfirmasi bus (Inggris)', t: 'Dear Transport Team,\n\nPlease confirm the bus booking for group ' + ref + ' (' + g.travel + '), ' + g.pax + ' pax, starting ' + tg + '.\n\nKindly send the booking code (TRA) and the pickup details.\n\nThank you.' });
+  }
+  return L;
+}
+function vPesanIsi(g) {
+  var L = daftarPesan(g);
+  if (!L.length) return '<p class="muted kecil">Belum ada layanan di grup ini.</p>';
+  return '<p class="muted kecil">Draf dari saya. Baca dan sesuaikan dulu sebelum dikirim. Pesan Arab belum tersedia, karena perlu diperiksa penutur asli.</p>' + L.map(function (m, i) {
+    return '<div class="pesan-j">' + esc(m.j) + '</div><div class="pesan-b">' + esc(m.t) + '</div><button type="button" class="btn" data-act="salin-pesan" data-id="' + esc(g.id) + '" data-i="' + i + '">Salin pesan</button>';
+  }).join('');
+}
+function salinPesan(id, i) {
+  var g = grupById(id); if (!g) return; var m = daftarPesan(g)[+i]; if (!m) return;
+  var ok = function () { toast('Pesan disalin. Tempel di WhatsApp atau email.'); };
+  var cad = function () { try { var ta = document.createElement('textarea'); ta.value = m.t; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); var b = document.execCommand('copy'); document.body.removeChild(ta); if (b) ok(); else toast('Tidak bisa menyalin. Tekan lama pada teks pesan lalu pilih Salin.'); } catch (e) { toast('Tidak bisa menyalin. Tekan lama pada teks pesan lalu pilih Salin.'); } };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(m.t).then(ok, cad); else cad();
+}
+
 function vDetail(g) {
   var d = D(), s = selisih(g.tgl, d.hariIni);
   var lbl = g.status === 'Dikonfirmasi' ? (g.siap && g.siap.ya ? ['ok', 'Siap diproses'] : ['warn', 'Belum siap']) : [g.status === 'Batal' ? 'abu' : 'warn', g.status];
@@ -854,6 +925,7 @@ function vDetail(g) {
   if (adaKeuLihat(g)) rows += akor(g.id + '|keu', 'Keuangan', esc(LBL_INV[g.keu.status] || g.keu.status), vKeuIsi(g));
   rows += akor(g.id + '|tunggu', 'Menunggu', buka ? buka + ' terbuka' : 'kosong', vTungguIsi(g));
   rows += akor(g.id + '|kode', 'Kode', esc(g.opr || g.tra || g.visaNo || 'belum diisi'), vKodeIsi(g));
+  if (g.status !== 'Batal' && g.layanan.length) rows += akor(g.id + '|pesan', 'Pesan siap kirim', '', vPesanIsi(g));
   rows += akor(g.id + '|aksi', 'Tindakan grup', '', vAksiGrup(g));
   rows += akor(g.id + '|riwayat', 'Riwayat', '', vRiwayatIsi(g));
   rows += akor(g.id + '|bantu', 'Bantuan', '', bantuanIsi());
@@ -1000,6 +1072,7 @@ document.addEventListener('click', function (e) {
   if (a === 'hotel-ulang') return bukaHotelUlang(id);
   if (a === 'hotel-ajukan') return bukaHotelAjukan(id);
   if (a === 'hotel-batal') return bukaHotelBatal(id);
+  if (a === 'salin-pesan') return salinPesan(el.dataset.id, el.dataset.i);
   if (a === 'lipat') { S.buka[el.dataset.k] = !S.buka[el.dataset.k]; render(); return; }
   if (a === 'bagian') { S.buka[el.dataset.k] = true; render(); return; }
   if (a === 'fokus') { S.fokus = el.dataset.k; render(); return; }
@@ -1074,6 +1147,8 @@ if (DEMO) {
 } else {
   var tk = sGet('pk_token');
   if (tk && tokenExp(tk) > Date.now() / 1000 + 30) { S.token = tk; mulai(); } else tampilLogin('');
+  var cekSesi = function () { if (S.token && document.visibilityState === 'visible' && sisaSesi() < 300 && navigator.onLine !== false) segarkan(); };
+  setInterval(cekSesi, 60000); document.addEventListener('visibilitychange', cekSesi);
 }
 })();
 </script>

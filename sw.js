@@ -3,7 +3,7 @@
 //  1. Hanya menyimpan CANGKANG aplikasi (halaman, config, ikon). Tidak ada data kerja.
 //  2. Tidak pernah menyentuh permintaan ke server lain (Apps Script, Google Sign-In) atau selain GET.
 //  3. Versi baru tidak dipakai sebelum pengguna menekan "Muat ulang".
-const VERSI = 'pantaukerja-r5-0';
+const VERSI = 'pantaukerja-r5-1';
 const CANGKANG = ['./', 'index.html', 'config.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', function (event) {
