@@ -122,7 +122,7 @@ var $ = function (id) { return document.getElementById(id); };
 var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
 var BLN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 var S = { buka: {}, fokus: '', token: '', data: null, tab: '', detail: '', semua: false, cari: '', riwayat: {}, waktu: '', gagal: false, demoEmail: '', sibuk: 0, pasang: null, baru: null, muatUlang: false };
-var VERSI_APP = 'Rilis 4.0';
+var VERSI_APP = 'Rilis 5.0';
 
 /* ---------- util ---------- */
 function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -829,8 +829,9 @@ function langkah(g) {
   if (th) return mgr() ? { teks: 'Grup ditahan: ' + th.alasan, act: 'lepas', id: th.id, btn: 'Lepas penahanan' } : { teks: 'Grup ditahan: ' + th.alasan + '. Menunggu manajer.' };
   if (!g.siap) return null;
   if (g.siap.ya) return { teks: 'Semua syarat terpenuhi. Grup siap diproses.' };
-  var k = g.siap.kriteria.filter(function (x) { return !x.ok; })[0];
-  var peta = { data: ['Lengkapi data dan periksa jumlah', 'tugas'], visa: ['Selesaikan input visa', 'tugas'], hotel: ['Selesaikan hotel sampai masuk paket', 'hotel'], paket: ['Tandai bukti paket', 'tugas'], keu: ['Selesaikan keputusan keuangan', 'keu'], hambatan: ['Lepas penahanan tugas', 'tugas'] };
+  var gagal = g.siap.kriteria.filter(function (x) { return !x.ok; });
+  var k = gagal.filter(function (x) { return x.kode === 'hambatan'; })[0] || gagal[0];
+  var peta = { data: ['Lengkapi data dan periksa jumlah', 'tugas'], visa: ['Selesaikan input visa', 'tugas'], hotel: ['Selesaikan hotel sampai masuk paket', 'hotel'], paket: ['Tandai bukti paket', 'tugas'], keu: ['Selesaikan keputusan keuangan', 'keu'], hambatan: [mgr() ? 'Ada tugas ditahan. Periksa alasannya dan lepaskan' : 'Ada tugas ditahan. Menunggu manajer melepas', 'tugas'] };
   var p = peta[k.kode] || ['Periksa syarat', 'siap'], sec = p[1];
   if (sec === 'hotel' && !izinHotel()) sec = 'siap';
   if (sec === 'keu' && !adaKeuLihat(g)) sec = 'siap';
@@ -907,13 +908,31 @@ function vHariIni() {
   return h;
 }
 
+function vAturan() {
+  var h = '<h1>Aturan tenggat</h1><p class="muted kecil">Berapa hari sebelum berangkat sebuah tugas harus selesai. Angka awal hanya contoh, silakan sesuaikan dengan kebiasaan kantor. Perubahan berlaku untuk tugas yang dibuat sesudahnya. Tugas yang sudah ada tidak berubah.</p>';
+  h += D().kebijakan.map(function (k) {
+    return '<article class="kartu"><div class="baris sp"><span class="lay">' + esc(k.layanan) + '</span><span class="muted">' + k.hari + ' hari sebelum berangkat</span></div><div class="aksi2"><button class="btn" data-act="aturan-edit" data-lay="' + esc(k.layanan) + '">Ubah</button></div></article>';
+  }).join('');
+  return h;
+}
+function bukaAturan(lay) {
+  var k = D().kebijakan.filter(function (x) { return x.layanan === lay; })[0]; if (!k) return;
+  modal('Tenggat ' + lay, '<label class="field"><span>Hari sebelum berangkat (0 sampai 90)</span><input name="hari" type="number" inputmode="numeric" min="0" max="90" step="1" value="' + k.hari + '" required></label><p class="muted kecil">Hanya berlaku untuk tugas baru.</p>', {
+    kirim: function (f) {
+      var v = f.elements.hari.value.trim(), n = Number(v);
+      if (v === '' || !isFinite(n) || Math.floor(n) !== n || n < 0 || n > 90) throw new Error('Isi bilangan bulat 0 sampai 90.');
+      return tulis('apiKebijakanHari', [{ layanan: lay, hari: n }], 'Aturan disimpan');
+    }
+  });
+}
+
 function vLainnya() {
   var c = hitung(), baris = function (tab, teks, ket) { return '<button type="button" class="menu-b" data-act="tab" data-tab="' + tab + '"><span>' + teks + '</span><span class="muted">' + (ket || '') + ' ›</span></button>'; };
   var h = '<h1>Lainnya</h1><article class="kartu akor-w">';
   h += baris('tugas', 'Tugas saya', '');
   if (mgr()) h += baris('keputusan', 'Perlu keputusan', c.total ? c.total + ' hal' : '');
   if (isKeu()) h += baris('keuangan', 'Keuangan', '');
-  if (saya().peran === 'Pemilik') h += baris('pengguna', 'Pengguna', '');
+  if (saya().peran === 'Pemilik') h += baris('pengguna', 'Pengguna', '') + baris('aturan', 'Aturan tenggat', '');
   h += akor('lain|bantu', 'Bantuan', '', bantuanIsi());
   h += '<button type="button" class="menu-b ekstra" data-act="intro-lagi"><span>Tampilkan panduan singkat lagi</span><span class="muted">›</span></button>';
   if (S.pasang && !standalone()) h += '<button type="button" class="menu-b ekstra" data-act="pasang"><span>Pasang di layar utama</span><span class="muted">›</span></button>';
@@ -926,7 +945,7 @@ function renderNav() {
   var c = hitung(), r = ringkasJml(D().ringkas), w = jmlJatuhTempo();
   var lain = (mgr() ? c.total : c.hotel) || 0;
   var tabs = [['hari', 'Hari ini', r], ['grup', 'Grup', 0], ['tunggu', 'Menunggu', w], ['lainnya', 'Lainnya', lain]];
-  var sub = ['tugas', 'keputusan', 'keuangan', 'pengguna'];
+  var sub = ['tugas', 'keputusan', 'keuangan', 'pengguna', 'aturan'];
   var aktifTab = sub.indexOf(S.tab) > -1 ? 'lainnya' : S.tab;
   $('nav').innerHTML = tabs.map(function (t) {
     return '<button data-act="tab" data-tab="' + t[0] + '"' + (aktifTab === t[0] && !S.detail ? ' aria-current="page"' : '') + '>' + t[1] + (t[2] ? '<span class="lencana" aria-label="' + t[2] + ' perlu perhatian">' + t[2] + '</span>' : '') + '</button>';
@@ -939,11 +958,11 @@ function render() {
   $('top').hidden = false;
   if (!S.tab) S.tab = 'hari';
   renderSub(); renderNav();
-  var h, sub = ['tugas', 'keputusan', 'keuangan', 'pengguna'];
+  var h, sub = ['tugas', 'keputusan', 'keuangan', 'pengguna', 'aturan'];
   if (S.detail && grupById(S.detail)) h = vDetail(grupById(S.detail));
   else {
     S.detail = '';
-    h = S.tab === 'hari' ? vHariIni() : S.tab === 'grup' ? vGrup() : S.tab === 'tunggu' ? vMenunggu() : S.tab === 'lainnya' ? vLainnya() : S.tab === 'tugas' ? vTugasSaya() : S.tab === 'keputusan' ? vKeputusan() : S.tab === 'keuangan' ? vKeuangan() : vPengguna();
+    h = S.tab === 'hari' ? vHariIni() : S.tab === 'grup' ? vGrup() : S.tab === 'tunggu' ? vMenunggu() : S.tab === 'lainnya' ? vLainnya() : S.tab === 'tugas' ? vTugasSaya() : S.tab === 'keputusan' ? vKeputusan() : S.tab === 'keuangan' ? vKeuangan() : S.tab === 'aturan' ? vAturan() : vPengguna();
     if (sub.indexOf(S.tab) > -1) h = '<button class="link" data-act="tab" data-tab="lainnya">← Lainnya</button>' + h;
   }
   $('main').innerHTML = h;
@@ -971,6 +990,7 @@ document.addEventListener('click', function (e) {
   if (a === 'tahan-tugas') return bukaTahan('Tugas', id);
   if (a === 'atur') return bukaAtur(id);
   if (a === 'buka-kembali') return bukaBukaKembali(id);
+  if (a === 'aturan-edit') return bukaAturan(el.dataset.lay);
   if (a === 'pengguna-baru') return bukaPengguna('');
   if (a === 'pengguna-edit') return bukaPengguna(el.dataset.email);
   if (a === 'hotel-baru') return bukaHotelBaru(id);
